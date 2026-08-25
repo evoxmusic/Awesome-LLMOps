@@ -3,8 +3,17 @@
 import sys
 import shutil
 
-filename = "README.md"
-filename_backup = "README.md.backup"
+from llmops_utils import (
+    GITHUB_URL_PREFIX,
+    README_FILE,
+    STAR_BADGE_URL_PREFIX,
+    contains_star_badge,
+    find_readme,
+    is_github_project,
+    read_readme_lines,
+)
+
+BACKUP_SUFFIX = ".backup"
 
 
 def is_link_line(line) -> bool:
@@ -13,24 +22,14 @@ def is_link_line(line) -> bool:
         return False
     return True
 
-def is_github_project(line) -> bool:
-    if "https://github.com" in line:
-        return True
-    return False
-
-def contains_star_badge(line) -> bool:
-    if "https://img.shields.io/github/stars" in line:
-        return True
-    return False
-
 
 def generate_badge_link(line) -> str:
     first_right_middle_bracket = line.find("]")
     # The text should be `](https://github.com/<>/<>)`
     right_bracket = line[first_right_middle_bracket:].find(")") + first_right_middle_bracket
-    project = line[first_right_middle_bracket+2+19:right_bracket]
+    project = line[first_right_middle_bracket + 2 + len(GITHUB_URL_PREFIX):right_bracket]
     print("The project handle of this line is " + project)
-    badge_link = " ![](https://img.shields.io/github/stars/" + project + ".svg?style=social)"
+    badge_link = f" ![]({STAR_BADGE_URL_PREFIX}/{project}.svg?style=social)"
     if line[right_bracket+1] != " ":
         badge_link += " "
     newline = line[:right_bracket+1] + badge_link + line[right_bracket+1:]
@@ -51,14 +50,14 @@ def generate_star_badge(line) -> str:
 
 def main() -> int:
     """Echo the input arguments to standard output"""
-    lines = []
-    with open(filename, "r") as f:
-        for line in f:
-            lines.append(generate_star_badge(line))
-    shutil.copyfile(filename, filename_backup)
-    with open(filename, "w") as f:
-        for line in lines:
-            f.write(line)
+    readme_path = find_readme()
+    if readme_path is None:
+        print(f"Error: {README_FILE} not found")
+        return 1
+    lines = [generate_star_badge(line) for line in read_readme_lines(readme_path)]
+    shutil.copyfile(readme_path, readme_path + BACKUP_SUFFIX)
+    with open(readme_path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
     return 0
 
 
