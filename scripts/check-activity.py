@@ -13,12 +13,23 @@ import sys
 import os
 import json
 from datetime import datetime, timezone
+from urllib.parse import quote
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError, URLError
-from collections import defaultdict
 
 README_FILE = "README.md"
 INACTIVE_MONTHS_THRESHOLD = 12  # Projects inactive for more than 12 months
+API_HOST = "https://api.github.com"
+MAX_RESPONSE_BYTES = 1024 * 1024
+
+# A valid GitHub owner/repo segment: no path traversal, no leading dot.
+SEGMENT_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$')
+
+
+def is_valid_segment(segment: str) -> bool:
+    """Return True if the segment is a safe GitHub owner or repository name."""
+    return bool(SEGMENT_RE.match(segment)) and '..' not in segment
+
 
 def extract_github_repos(readme_path: str) -> list[tuple[str, str, str]]:
     """
@@ -40,6 +51,8 @@ def extract_github_repos(readme_path: str) -> list[tuple[str, str, str]]:
         owner, repo = match.groups()
         # Clean up repo name (remove trailing characters like ) or ])
         repo = repo.rstrip(')\]"\'')
+        if not is_valid_segment(owner) or not is_valid_segment(repo):
+            continue
         key = f"{owner}/{repo}".lower()
         if key not in seen:
             seen.add(key)
@@ -53,7 +66,10 @@ def get_repo_info(owner: str, repo: str, token: str = None) -> dict | None:
     Get repository information from GitHub API.
     Returns dict with pushed_at, updated_at, archived status, etc.
     """
-    url = f"https://api.github.com/repos/{owner}/{repo}"
+    if not is_valid_segment(owner) or not is_valid_segment(repo):
+        return {'error': 'invalid_repo', 'message': 'Invalid owner/repository name'}
+
+    url = f"{API_HOST}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
     headers = {
         'Accept': 'application/vnd.github.v3+json',
         'User-Agent': 'Awesome-LLMOps-Activity-Checker'
@@ -64,7 +80,12 @@ def get_repo_info(owner: str, repo: str, token: str = None) -> dict | None:
     try:
         req = Request(url, headers=headers)
         with urlopen(req, timeout=10) as response:
-            return json.loads(response.read().decode('utf-8'))
+            if not response.geturl().startswith(API_HOST + '/'):
+                return {'error': 'unexpected_redirect', 'message': 'Response came from an unexpected host'}
+            payload = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(payload) > MAX_RESPONSE_BYTES:
+                return {'error': 'too_large', 'message': 'Response exceeded size limit'}
+            return json.loads(payload.decode('utf-8'))
     except HTTPError as e:
         if e.code == 404:
             return {'error': 'not_found', 'message': 'Repository not found'}
@@ -87,7 +108,7 @@ def calculate_months_since(date_str: str) -> int:
         now = datetime.now(timezone.utc)
         diff = now - date
         return diff.days // 30
-    except:
+    except (ValueError, TypeError):
         return -1
 
 
