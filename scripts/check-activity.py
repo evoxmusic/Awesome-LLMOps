@@ -8,74 +8,18 @@ last update date using the GitHub API. It generates a report of inactive
 projects that haven't been updated in the specified threshold.
 """
 
-import re
 import sys
 import os
-import json
 from datetime import datetime, timezone
-from urllib.request import urlopen, Request
-from urllib.error import HTTPError, URLError
-from collections import defaultdict
 
-README_FILE = "README.md"
+from llmops_utils import (
+    README_FILE,
+    extract_github_repos,
+    find_readme,
+    get_repo_info,
+)
+
 INACTIVE_MONTHS_THRESHOLD = 12  # Projects inactive for more than 12 months
-
-def extract_github_repos(readme_path: str) -> list[tuple[str, str, str]]:
-    """
-    Extract GitHub repository URLs from README.md.
-    Returns list of tuples: (project_name, owner, repo)
-    """
-    repos = []
-    # Match GitHub URLs in markdown links or table cells
-    # Patterns like: [name](https://github.com/owner/repo) or https://github.com/owner/repo
-    github_pattern = re.compile(
-        r'https://github\.com/([a-zA-Z0-9_.-]+)/([a-zA-Z0-9_.-]+)'
-    )
-    
-    with open(readme_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-    
-    seen = set()
-    for match in github_pattern.finditer(content):
-        owner, repo = match.groups()
-        # Clean up repo name (remove trailing characters like ) or ])
-        repo = repo.rstrip(')\]"\'')
-        key = f"{owner}/{repo}".lower()
-        if key not in seen:
-            seen.add(key)
-            repos.append((f"{owner}/{repo}", owner, repo))
-    
-    return repos
-
-
-def get_repo_info(owner: str, repo: str, token: str = None) -> dict | None:
-    """
-    Get repository information from GitHub API.
-    Returns dict with pushed_at, updated_at, archived status, etc.
-    """
-    url = f"https://api.github.com/repos/{owner}/{repo}"
-    headers = {
-        'Accept': 'application/vnd.github.v3+json',
-        'User-Agent': 'Awesome-LLMOps-Activity-Checker'
-    }
-    if token:
-        headers['Authorization'] = f'token {token}'
-    
-    try:
-        req = Request(url, headers=headers)
-        with urlopen(req, timeout=10) as response:
-            return json.loads(response.read().decode('utf-8'))
-    except HTTPError as e:
-        if e.code == 404:
-            return {'error': 'not_found', 'message': 'Repository not found'}
-        elif e.code == 403:
-            return {'error': 'rate_limited', 'message': 'API rate limit exceeded'}
-        else:
-            return {'error': 'http_error', 'message': str(e)}
-    except URLError as e:
-        return {'error': 'url_error', 'message': str(e)}
-    except Exception as e:
-        return {'error': 'unknown', 'message': str(e)}
 
 
 def calculate_months_since(date_str: str) -> int:
@@ -87,8 +31,19 @@ def calculate_months_since(date_str: str) -> int:
         now = datetime.now(timezone.utc)
         diff = now - date
         return diff.days // 30
-    except:
+    except ValueError:
         return -1
+
+
+def format_date(date_str: str | None) -> str:
+    """Format an ISO date string as YYYY-MM-DD."""
+    return date_str[:10] if date_str else 'unknown'
+
+
+def print_section(title: str) -> None:
+    """Print a report section header."""
+    print(f"\n{title}")
+    print("-" * 60)
 
 
 def main():
@@ -98,17 +53,14 @@ def main():
         print("Note: GITHUB_TOKEN not set. API rate limits apply (60 requests/hour).")
         print("Set GITHUB_TOKEN environment variable for higher limits.\n")
     
-    # Find README.md
-    readme_path = README_FILE
-    if not os.path.exists(readme_path):
-        readme_path = os.path.join(os.path.dirname(__file__), '..', README_FILE)
-    
-    if not os.path.exists(readme_path):
+    readme_path = find_readme()
+    if readme_path is None:
         print(f"Error: {README_FILE} not found")
         return 1
     
     print(f"Extracting GitHub repositories from {readme_path}...")
-    repos = extract_github_repos(readme_path)
+    with open(readme_path, 'r', encoding='utf-8') as f:
+        repos = extract_github_repos(f.read())
     print(f"Found {len(repos)} unique GitHub repositories.\n")
     
     # Collect activity data
@@ -121,11 +73,6 @@ def main():
         print(f"[{i+1}/{len(repos)}] Checking {full_name}...", end=' ', flush=True)
         
         info = get_repo_info(owner, repo, token)
-        
-        if info is None:
-            print("Error: No response")
-            error_repos.append((full_name, "No response"))
-            continue
         
         if 'error' in info:
             print(f"Error: {info['message']}")
@@ -165,25 +112,20 @@ def main():
     print(f"   ❌ Errors: {len(error_repos)}")
     
     if inactive_repos:
-        print(f"\n⚠️  INACTIVE PROJECTS (no updates in {INACTIVE_MONTHS_THRESHOLD}+ months):")
-        print("-" * 60)
+        print_section(f"⚠️  INACTIVE PROJECTS (no updates in {INACTIVE_MONTHS_THRESHOLD}+ months):")
         # Sort by months inactive, descending
         inactive_repos.sort(key=lambda x: x[2], reverse=True)
         for full_name, pushed_at, months, stars in inactive_repos:
-            date_str = pushed_at[:10] if pushed_at else 'unknown'
             print(f"   {full_name}")
-            print(f"      Last push: {date_str} ({months} months ago) | ⭐ {stars}")
+            print(f"      Last push: {format_date(pushed_at)} ({months} months ago) | ⭐ {stars}")
     
     if archived_repos:
-        print(f"\n📦 ARCHIVED PROJECTS:")
-        print("-" * 60)
+        print_section("📦 ARCHIVED PROJECTS:")
         for full_name, pushed_at in archived_repos:
-            date_str = pushed_at[:10] if pushed_at else 'unknown'
-            print(f"   {full_name} (last push: {date_str})")
+            print(f"   {full_name} (last push: {format_date(pushed_at)})")
     
     if error_repos:
-        print(f"\n❌ PROJECTS WITH ERRORS:")
-        print("-" * 60)
+        print_section("❌ PROJECTS WITH ERRORS:")
         for full_name, error in error_repos:
             print(f"   {full_name}: {error}")
     
