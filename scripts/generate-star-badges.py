@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 
+import re
 import sys
 import shutil
 
 filename = "README.md"
 filename_backup = "README.md.backup"
+
+# Markdown link pointing at a GitHub repository: ](https://github.com/<owner>/<repo>)
+GITHUB_LINK_RE = re.compile(
+    r'\]\(https://github\.com/'
+    r'(?P<owner>[A-Za-z0-9_][A-Za-z0-9_.-]{0,99})/'
+    r'(?P<repo>[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}?)'
+    r'/?\)'
+)
 
 
 def is_link_line(line) -> bool:
@@ -25,15 +34,21 @@ def contains_star_badge(line) -> bool:
 
 
 def generate_badge_link(line) -> str:
-    first_right_middle_bracket = line.find("]")
-    # The text should be `](https://github.com/<>/<>)`
-    right_bracket = line[first_right_middle_bracket:].find(")") + first_right_middle_bracket
-    project = line[first_right_middle_bracket+2+19:right_bracket]
+    match = GITHUB_LINK_RE.search(line)
+    if match is None:
+        print("Skipping line without a parsable GitHub project link: " + line)
+        return line
+    owner, repo = match.group("owner"), match.group("repo")
+    if ".." in owner or ".." in repo:
+        print("Skipping line with a suspicious GitHub project link: " + line)
+        return line
+    project = f"{owner}/{repo}"
     print("The project handle of this line is " + project)
+    insert_at = match.end()
     badge_link = " ![](https://img.shields.io/github/stars/" + project + ".svg?style=social)"
-    if line[right_bracket+1] != " ":
+    if insert_at < len(line) and line[insert_at] != " ":
         badge_link += " "
-    newline = line[:right_bracket+1] + badge_link + line[right_bracket+1:]
+    newline = line[:insert_at] + badge_link + line[insert_at:]
     print("The new line is " + newline)
     return newline
 
