@@ -8,6 +8,7 @@ Please ensure your pull request adheres to the following guidelines:
     - Run `./scripts/generate-star-badges.py` to generate Github star badges if needed.
     - Run `./scripts/github-markdown-toc ./README.md` to generate ToC if needed.
     - Run `./scripts/check-activity.py` to check repository activity status (requires `GITHUB_TOKEN` env var for full results).
+    - Install development dependencies with `python3 -m pip install -r requirements-dev.txt`, then run `pytest`.
 - Order link titles alphabetically within each category.
 - Mark archived repositories with *(Archived)* in the description.
 - Remove repositories that no longer exist (404 errors).
