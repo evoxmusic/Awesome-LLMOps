@@ -1,3 +1,8 @@
 README.md.backup
 
 .idea
+
+.pytest_cache/
+__pycache__/
+.coverage
+htmlcov/
